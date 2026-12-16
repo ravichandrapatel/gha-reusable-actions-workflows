@@ -1,0 +1,76 @@
+name: Weekly CI Duration Report
+
+on:
+  schedule:
+    # Runs every Monday at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      org_name:
+        description: "GitHub Organization Name"
+        required: true
+        type: string
+      branch_type:
+        description: "Branch filter ('all' or 'main,develop,hotfix,bugfix,release')"
+        required: false
+        default: "all"
+        type: string
+      run_status:
+        description: "Workflow run status to inspect"
+        required: false
+        default: "success"
+        type: choice
+        options:
+          - success
+          - failure
+          - completed
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  generate-report:
+    runs-on: ubuntu-latest
+    env:
+      ORG_NAME: ${{ inputs.org_name || vars.TARGET_ORG }}
+      BRANCH_TYPE: ${{ inputs.branch_type || 'all' }}
+      RUN_STATUS: ${{ inputs.run_status || 'success' }}
+    steps:
+      - name: Checkout private reporting repository
+        uses: actions/checkout@v4
+
+      - name: Validate organization input
+        run: |
+          if [ -z "$ORG_NAME" ]; then
+            echo "Error: Set TARGET_ORG repository variable or pass org_name on manual dispatch."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests openpyxl
+
+      - name: Run CI duration report
+        env:
+          GITHUB_TOKEN: ${{ secrets.ORG_READ_TOKEN }}
+        run: |
+          REPORT_DATE=$(date -u +"%Y-%m-%d")
+          python ci_duration_report.py \
+            --org "$ORG_NAME" \
+            --repos-file repos.json \
+            --workflow ci.yml \
+            --branch-type "$BRANCH_TYPE" \
+            --status "$RUN_STATUS" \
+            --output "ci_duration_report_${REPORT_DATE}.xlsx"
+
+      - name: Upload Excel report artifact (90-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-duration-report-${{ github.run_number }}
+          path: ci_duration_report_*.xlsx
+          retention-days: 90
